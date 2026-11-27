@@ -22,6 +22,7 @@ Uses a custom frontend that looks like old Reddit and gets the data from the Red
 ### Google Search
 Scrapes Google Search results and builds the results page from a local *HTML template*.
 The CSS applied is like the modern Google search.
+The All, Images and Videos tabs all work; Videos shows thumbnail, duration, source and a link straight to the video.
 Google looks better on iOS 5+.  
 **Note**: if Google Search doesn't work, **uncheck** "Chrome Headless" in the proxy settings.
 

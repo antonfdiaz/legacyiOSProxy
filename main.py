@@ -8,6 +8,7 @@ from src.services.wikipedia import WikipediaProxy
 from src.services.google_earth import GoogleEarthProxy
 from src.services.youtube import YouTubeProxy
 from src.services.twitter import TwitterProxy
+from src.diagnostics.capture import capture_flow, capture_note
 from src.config import Config
 import src.compat as compat
 import asyncio
@@ -144,6 +145,25 @@ class InterceptAddon:
                         flow.response = http.Response.make(404,b"")
                     return
 
+            if host in GOOGLE_HOSTS and urlparse(url).path == "/legacy-proxy-goto":
+                # Video results link here; resolve Google's /goto wrapper only
+                # when the link is clicked instead of for every result.
+                href = parse_qs(urlparse(url).query).get("href",[""])[0]
+                target = ""
+                if self.google.is_redirect_wrapper(href):
+                    try:
+                        target = await self.google.resolve_redirect(href)
+                    except Exception as e:
+                        print(f"[WARN] Google goto resolve failed: {type(e).__name__}: {e}")
+                    flow.response = http.Response.make(
+                        302,
+                        b"",
+                        {"Location": target or href,"Cache-Control": "no-store"},
+                    )
+                else:
+                    flow.response = http.Response.make(400,b"")
+                return
+
             if host in GOOGLE_HOSTS and flow.request.path == "/images/google.png":
                 flow.response = http.Response.make(
                     200,
@@ -192,7 +212,42 @@ class InterceptAddon:
                 )
                 return
 
-            if host in GOOGLE_HOSTS and flow.request.path.startswith("/search?"):
+            # Google Search iOS app (GSA). Google rejects its old UA with
+            # "Actualiza tu navegador", so serve the scraped results instead.
+            gsa_params = parse_qs(urlparse(url).query)
+            is_gsa = (
+                "GSA/" in flow.request.headers.get("User-Agent","")
+                or "mobilesearchapp" in gsa_params.get("client",[""])[0]
+            )
+            if (host in GOOGLE_HOSTS and is_gsa
+                    and flow.request.path.startswith(("/search?","/s?"))
+                    and gsa_params.get("csl",[""])[0] == "gsamd"):
+                # The app's native image grid asks for a JSON array of image
+                # metadata (see GoogleScraper.build_gsamd). Google no longer
+                # serves it, so build it from the scraped image results.
+                body = (
+                    b'<div style="display:none" id="gsamd">[]</div>'
+                    b'<div style="display:none" data-piv="1" id="is_gsa_flags"></div>'
+                )
+                query = gsa_params.get("q",[""])[0]
+                if (query and gsa_params.get("tbm",[""])[0] == "isch"
+                        and gsa_params.get("ijn",["0"])[0] == "0"):
+                    try:
+                        items = await self.google.image_metadata(query)
+                        body = self.google.build_gsamd(items).encode("utf-8")
+                        print(f"[INFO] GSA image grid: {len(items)} images for {query!r}")
+                    except Exception as e:
+                        print(f"[WARN] GSA image metadata failed: {type(e).__name__}: {e}")
+                flow.response = http.Response.make(
+                    200,
+                    body,
+                    {"Content-Type": "text/javascript; charset=UTF-8"},
+                )
+                return
+
+            if host in GOOGLE_HOSTS and (
+                    flow.request.path.startswith("/search?")
+                    or (is_gsa and flow.request.path.startswith("/s?"))):
                 print(f"[INFO] intercepting Google search: {url}")
                 try:
                     content = (await self.google.search(url)).encode("utf-8")
@@ -251,7 +306,7 @@ class InterceptAddon:
 
         if getattr(self, "twitter", None) and await self.twitter.request(flow):
             return
-        
+
     def should_ignore_response(self,content_type):
         return any(
             content_type.startswith(prefix)
@@ -303,6 +358,7 @@ class InterceptAddon:
         return not self.is_compat_exception(host)
         
     def response(self,flow):
+        capture_flow(flow)
         content_type = flow.response.headers.get("Content-Type","").lower()
 
         url = flow.request.url
@@ -387,6 +443,12 @@ class InterceptAddon:
             f"[WARN] Server connection failed for address={server.address}, "
             f"sni={server.sni!r}: {server.error}"
         )
+
+    def tls_failed_client(self, data):
+        client = data.conn
+        msg = f"Client TLS failed sni={client.sni!r} peer={client.peername}: {client.error}"
+        print(f"[WARN] {msg}")
+        capture_note(msg)
 
     def tls_failed_server(self, data):
         server = data.conn

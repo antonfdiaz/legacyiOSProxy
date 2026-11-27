@@ -214,3 +214,44 @@ html,body {
     font-size: 20px;
     cursor: pointer;
 }
+
+.video-result {
+    overflow: hidden;
+}
+.video-thumb {
+    display: block;
+    float: left;
+    width: 128px;
+    margin: 0 10px 0 0;
+    position: relative;
+}
+.video-thumb img {
+    display: block;
+    width: 128px;
+    height: 72px;
+    background: #dadce0;
+    border-radius: 6px;
+}
+.video-duration {
+    position: absolute;
+    right: 4px;
+    bottom: 4px;
+    padding: 1px 4px;
+    border-radius: 3px;
+    background: rgba(0,0,0,.8);
+    color: #fff;
+    font-size: 11px;
+    line-height: 14px;
+}
+.video-info {
+    overflow: hidden;
+}
+.video-result h3 {
+    font-size: 15px;
+    line-height: 19px;
+}
+.video-result p {
+    margin: 3px 0 0;
+    font-size: 12px;
+    color: #5f6368;
+}
