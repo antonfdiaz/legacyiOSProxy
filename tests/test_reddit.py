@@ -101,6 +101,135 @@ class TestRedditProxy(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Tech News", flow.response.text)
         self.assertIn("r/technology", flow.response.text)
 
+    async def test_browser_navigation_headers_stripped_for_oauth(self):
+        """A Referer from the previous page made Reddit answer 403 'blocked by network security'."""
+        flow = self._create_flow(
+            "https://www.reddit.com/r/askspain/comments/1y6xv5m/alguien_ha_cambiado_su_voto_a_ra%C3%ADz_del_debate/",
+            method="GET",
+            headers={
+                "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 6_1_3 like Mac OS X)",
+                "Referer": "http://reddit.com/",
+                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                "Upgrade-Insecure-Requests": "1",
+                "Cookie": "a=b",
+            },
+        )
+        proxy = RedditProxy(token="test_token")
+        await proxy.request(flow)
+        self.assertTrue(flow.request.url.startswith("https://oauth.reddit.com/r/askspain/comments/"))
+        for header in ("Referer","Upgrade-Insecure-Requests","Cookie"):
+            self.assertNotIn(header,flow.request.headers)
+        self.assertEqual(flow.request.headers["Accept"],"application/json")
+        self.assertEqual(flow.request.headers["Authorization"],"Bearer test_token")
+
+    async def test_blocked_comments_show_explanation_page(self):
+        flow = self._create_flow("https://oauth.reddit.com/r/x/comments/abc/title.json")
+        flow.metadata["reddit_render_html"] = True
+        flow.response = MagicMock(spec=http.Response)
+        flow.response.status_code = 403
+        flow.response.headers = {"Content-Type": "text/html"}
+        flow.response.text = "<body>You've been blocked by network security.</body>"
+        self.assertTrue(RedditProxy().response(flow))
+        self.assertIn("reddit_client_id",flow.response.text)
+        self.assertIn("prefs/apps",flow.response.text)
+        self.assertNotIn("blocked by network security.</body>",flow.response.text)
+        self.assertIn("text/html",flow.response.headers["Content-Type"])
+
+    async def test_blocked_page_changes_when_app_configured(self):
+        flow = self._create_flow("https://oauth.reddit.com/r/x/comments/abc/title.json")
+        flow.metadata["reddit_render_html"] = True
+        flow.response = MagicMock(spec=http.Response)
+        flow.response.status_code = 429
+        flow.response.headers = {"Content-Type": "text/html"}
+        flow.response.text = "x"
+        RedditProxy(client_id="id",client_secret="secret").response(flow)
+        self.assertIn("rate limited",flow.response.text)
+        self.assertNotIn("prefs/apps",flow.response.text)
+
+    def _archived_thread(self):
+        post = {"name":"t3_abc","title":"Archived post","subreddit":"askspain","author":"op",
+                "score":5,"num_comments":2,"created_utc":1700000000,"permalink":"/r/askspain/comments/abc/x/",
+                "url":"https://www.reddit.com/r/askspain/comments/abc/x/","is_self":True,"selftext":"hello"}
+        comment = {"kind":"t1","data":{"name":"t1_c1","author":"bob","score":3,"created_utc":1700000100,
+                                       "body":"archived comment","replies":""}}
+        return [{"kind":"Listing","data":{"children":[{"kind":"t3","data":post}]}},
+                {"kind":"Listing","data":{"children":[comment]}}]
+
+    async def test_comments_served_from_archive_without_reddit_app(self):
+        proxy = RedditProxy(token="t",archive_fallback=True)
+        async def fake_fetch(post_id):
+            self.assertEqual(post_id,"1y6xv5m")
+            return self._archived_thread()
+        proxy.fetch_archived_thread = fake_fetch
+        flow = self._create_flow("https://www.reddit.com/r/askspain/comments/1y6xv5m/alguien_ha_cambiado/")
+        flow.request.method = "GET"
+        result = await proxy.request(flow)
+        self.assertTrue(result)
+        self.assertEqual(flow.response.status_code,200)
+        body = flow.response.text
+        self.assertIn("archived comment",body)
+        self.assertIn("Arctic Shift",body)
+        self.assertIn("Archived post",body)
+
+    async def test_archive_failure_falls_back_to_reddit(self):
+        proxy = RedditProxy(token="t",archive_fallback=True)
+        async def fake_fetch(post_id):
+            return None
+        proxy.fetch_archived_thread = fake_fetch
+        flow = self._create_flow("https://www.reddit.com/r/askspain/comments/1y6xv5m/x/")
+        result = await proxy.request(flow)
+        self.assertFalse(result)
+        self.assertTrue(flow.request.url.startswith("https://oauth.reddit.com/r/askspain/comments/"))
+
+    async def test_archive_not_used_with_reddit_app_or_for_listings(self):
+        called = []
+        async def fake_fetch(post_id):
+            called.append(post_id)
+            return self._archived_thread()
+        with_app = RedditProxy(client_id="i",client_secret="s",archive_fallback=True)
+        with_app.fetch_archived_thread = fake_fetch
+        await with_app.request(self._create_flow("https://www.reddit.com/r/askspain/comments/abc/x/"))
+        listing = RedditProxy(token="t",archive_fallback=True)
+        listing.fetch_archived_thread = fake_fetch
+        await listing.request(self._create_flow("https://www.reddit.com/r/askspain/"))
+        self.assertEqual(called,[])
+
+    async def test_archive_disabled_by_default(self):
+        proxy = RedditProxy(token="t")
+        flow = self._create_flow("https://www.reddit.com/r/askspain/comments/abc/x/")
+        await proxy.request(flow)
+        self.assertTrue(flow.request.url.startswith("https://oauth.reddit.com/"))
+
+    async def test_archive_fetch_builds_reddit_shaped_thread_sorted_by_score(self):
+        import json as jsonlib
+        from unittest.mock import patch
+        replies = {"kind":"Listing","data":{"children":[
+            {"kind":"t1","data":{"name":"t1_r1","score":1,"replies":""}},
+            {"kind":"t1","data":{"name":"t1_r2","score":9,"replies":""}}]}}
+        payloads = {
+            "posts/ids": {"data":[{"name":"t3_abc","title":"T"}]},
+            "comments/tree": {"data":[
+                {"kind":"t1","data":{"name":"t1_a","score":2,"replies":replies}},
+                {"kind":"t1","data":{"name":"t1_b","score":50,"replies":""}}]},
+        }
+        class FakeResponse:
+            def __init__(self,body): self.body = body
+            def read(self): return self.body
+            def __enter__(self): return self
+            def __exit__(self,*args): return False
+        def fake_urlopen(request,timeout=None):
+            for key,value in payloads.items():
+                if key in request.full_url:
+                    return FakeResponse(jsonlib.dumps(value).encode())
+            raise AssertionError(request.full_url)
+        with patch("src.services.reddit.urllib.request.urlopen",fake_urlopen):
+            thread = await RedditProxy().fetch_archived_thread("abc")
+        top = [c["data"]["name"] for c in thread[1]["data"]["children"]]
+        self.assertEqual(top,["t1_b","t1_a"])
+        nested = thread[1]["data"]["children"][1]["data"]["replies"]["data"]["children"]
+        self.assertEqual([c["data"]["name"] for c in nested],["t1_r2","t1_r1"])
+        self.assertEqual(thread[0]["data"]["children"][0]["kind"],"t3")
+
     async def test_app_user_agent_not_redirected(self):
         """Test requests with Reddit App User-Agent are not redirected to old.reddit.com."""
         flow = self._create_flow(

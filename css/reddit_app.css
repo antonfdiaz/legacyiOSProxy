@@ -1,0 +1,239 @@
+/* Legacy-friendly Reddit frontend (rp- prefix keeps it apart from old.reddit CSS).
+   No flexbox/grid/calc: floats and tables only, for iOS 3-9 WebKit. */
+* {
+    -webkit-box-sizing: border-box;
+    box-sizing: border-box;
+}
+html,body {
+    margin: 0;
+    padding: 0;
+    background: #dae0e6;
+    color: #1c1c1c;
+    font: 14px/19px Helvetica,Arial,sans-serif;
+    -webkit-text-size-adjust: 100%;
+}
+a { color: #0b57d0; text-decoration: none; }
+img,video { max-width: 100%; }
+.rp-clear { clear: both; }
+
+/* header */
+.rp-header {
+    background: #fff;
+    border-bottom: 2px solid #ff4500;
+    padding: 6px 8px 0;
+}
+.rp-top { height: 34px; overflow: hidden; }
+.rp-logo { float: left; margin-right: 8px; }
+.rp-logo img { height: 30px; width: auto; display: block; }
+.rp-title-sub {
+    display: block;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    font-size: 18px;
+    line-height: 32px;
+    font-weight: bold;
+    color: #1c1c1c;
+}
+.rp-search { position: relative; padding: 4px 0 6px; }
+.rp-q {
+    display: block;
+    width: 100%;
+    height: 32px;
+    margin: 0;
+    padding: 0 52px 0 10px;
+    border: 1px solid #ccc;
+    border-radius: 16px;
+    background: #f6f7f8;
+    font-size: 15px;
+    -webkit-appearance: none;
+}
+.rp-go {
+    position: absolute;
+    right: 3px;
+    top: 7px;
+    height: 26px;
+    margin: 0;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 13px;
+    background: #ff4500;
+    color: #fff;
+    font-size: 13px;
+    font-weight: bold;
+    -webkit-appearance: none;
+}
+.rp-tabs {
+    margin: 0 -8px;
+    padding: 0 4px;
+    list-style: none;
+    overflow-x: auto;
+    overflow-y: hidden;
+    white-space: nowrap;
+    -webkit-overflow-scrolling: touch;
+}
+.rp-tabs li { display: inline-block; margin: 0; }
+.rp-tabs a {
+    display: block;
+    padding: 7px 10px 6px;
+    color: #576f76;
+    font-size: 14px;
+    font-weight: bold;
+    border-bottom: 3px solid transparent;
+}
+.rp-tabs .rp-selected a { color: #ff4500; border-bottom-color: #ff4500; }
+.rp-timefilter, .rp-sortbar {
+    padding: 6px 10px;
+    font-size: 13px;
+    color: #576f76;
+}
+.rp-timefilter { margin: 0 -8px; background: #f6f7f8; }
+.rp-timefilter a, .rp-sortbar a { margin: 0 4px; }
+.rp-on { color: #ff4500 !important; font-weight: bold; }
+
+/* posts */
+.rp-list { margin-top: 6px; }
+.rp-post {
+    position: relative;
+    margin: 0 0 6px;
+    padding: 8px 8px 8px 8px;
+    background: #fff;
+    overflow: hidden;
+}
+.rp-sticky { border-left: 3px solid #0dd3bb; }
+.rp-rank {
+    float: left;
+    width: 22px;
+    margin: 2px 4px 0 0;
+    color: #999;
+    font-size: 12px;
+    text-align: center;
+}
+.rp-thumb {
+    float: left;
+    width: 70px;
+    height: 56px;
+    margin: 0 8px 0 0;
+    overflow: hidden;
+    background: #eee;
+    border-radius: 4px;
+}
+.rp-thumb img { display: block; width: 70px; height: auto; }
+.rp-thumb-blank { text-align: center; color: #888; font-size: 11px; line-height: 56px; }
+.rp-main { overflow: hidden; }
+.rp-ptitle { font-size: 16px; line-height: 20px; font-weight: bold; word-wrap: break-word; }
+.rp-ptitle a { color: #1c1c1c; }
+.rp-ptitle a:visited { color: #6b6b6b; }
+.rp-bigtitle { font-size: 19px; line-height: 24px; }
+.rp-domain, .rp-domain a { color: #787c7e; font-size: 12px; font-weight: normal; }
+.rp-tagline { margin-top: 3px; color: #787c7e; font-size: 12px; line-height: 17px; }
+.rp-tagline a { color: #576f76; }
+.rp-buttons { margin-top: 4px; font-size: 13px; font-weight: bold; color: #787c7e; }
+.rp-buttons a { color: #787c7e; }
+.rp-tags { margin-top: 3px; }
+.rp-tag {
+    display: inline-block;
+    margin: 0 4px 2px 0;
+    padding: 0 5px;
+    border-radius: 3px;
+    background: #edeff1;
+    color: #576f76;
+    font-size: 11px;
+    line-height: 16px;
+    font-weight: bold;
+}
+.rp-nsfw { background: #ff585b; color: #fff; }
+.rp-spoiler { background: #1c1c1c; color: #fff; }
+.rp-pinned { background: #0dd3bb; color: #fff; }
+.rp-flair { background: #dbe8f8; color: #0b3f8f; }
+.rp-extlink { margin: 6px 0; font-size: 13px; word-wrap: break-word; }
+.rp-empty { padding: 30px 10px; text-align: center; color: #787c7e; background: #fff; }
+
+/* media */
+.rp-media { margin: 8px 0; }
+.rp-media img, .rp-media video { display: block; max-width: 100%; height: auto; }
+.rp-media video { width: 100%; background: #000; }
+.rp-gallery .rp-media { margin: 6px 0; }
+.rp-caption, .rp-note { margin-top: 3px; color: #787c7e; font-size: 12px; }
+.rp-linkpreview a { display: block; position: relative; }
+.rp-linkbar {
+    display: block;
+    padding: 3px 8px;
+    background: #1c1c1c;
+    color: #fff;
+    font-size: 12px;
+}
+
+/* user markdown (selftext and comments) */
+.rp-body, .rp-cbody { word-wrap: break-word; overflow: hidden; }
+.rp-body p, .rp-cbody p { margin: 0 0 8px; }
+.rp-body p:last-child, .rp-cbody p:last-child { margin-bottom: 0; }
+.rp-body blockquote, .rp-cbody blockquote {
+    margin: 4px 0 8px;
+    padding: 0 0 0 8px;
+    border-left: 3px solid #c5c1ad;
+    color: #576f76;
+}
+.rp-body pre, .rp-cbody pre {
+    margin: 4px 0 8px;
+    padding: 6px;
+    background: #f6f7f8;
+    border: 1px solid #e0e0e0;
+    overflow-x: auto;
+    font-size: 12px;
+    -webkit-overflow-scrolling: touch;
+}
+.rp-body code, .rp-cbody code { font-family: Menlo,Courier,monospace; font-size: 12px; }
+.rp-body ul, .rp-body ol, .rp-cbody ul, .rp-cbody ol { margin: 0 0 8px; padding-left: 22px; }
+.rp-body table, .rp-cbody table { border-collapse: collapse; margin: 4px 0 8px; font-size: 12px; }
+.rp-body th, .rp-body td, .rp-cbody th, .rp-cbody td { padding: 3px 6px; border: 1px solid #ccc; }
+.rp-body h1, .rp-body h2, .rp-body h3, .rp-cbody h1, .rp-cbody h2, .rp-cbody h3 { margin: 6px 0; font-size: 16px; }
+.rp-body hr, .rp-cbody hr { border: 0; border-top: 1px solid #ddd; }
+.rp-selftext { margin: 8px 0 4px; }
+.md-spoiler-text { background: #1c1c1c; color: #1c1c1c; }
+
+/* comments */
+.rp-sortbar { margin-top: 6px; background: #fff; }
+.rp-commentarea { margin-top: 6px; background: #fff; padding: 2px 0 4px; }
+.rp-comment { padding: 6px 8px 2px; }
+.rp-children .rp-comment {
+    margin-left: 6px;
+    padding-right: 0;
+    border-left: 2px solid #e1e4e8;
+}
+.rp-d1 { border-left-color: #ff4500 !important; }
+.rp-d2 { border-left-color: #0b57d0 !important; }
+.rp-d3 { border-left-color: #0dd3bb !important; }
+.rp-d4 { border-left-color: #ffb000 !important; }
+.rp-d5 { border-left-color: #a24df2 !important; }
+.rp-chead { color: #787c7e; font-size: 12px; line-height: 18px; padding: 2px 0; }
+.rp-author { font-weight: bold; color: #1c1c1c; }
+.rp-op { color: #0b57d0; font-weight: bold; }
+.rp-mod { color: #0a8f4d; font-weight: bold; }
+.rp-arrow { color: #999; }
+.rp-cbody { padding: 2px 0 4px; }
+.rp-children { margin-top: 2px; }
+.rp-collapsed .rp-cbody, .rp-collapsed .rp-children { display: none; }
+.rp-more { padding: 4px 8px 6px; font-size: 13px; }
+.rp-commentitem .rp-body { margin-top: 4px; }
+
+/* paging */
+.rp-pager { margin: 8px 6px 14px; text-align: center; }
+.rp-pager a {
+    display: inline-block;
+    margin: 0 4px;
+    padding: 8px 18px;
+    border-radius: 18px;
+    background: #fff;
+    border: 1px solid #ccc;
+    font-weight: bold;
+    color: #576f76;
+}
+.rp-notice {
+    margin-top: 6px;
+    padding: 6px 10px;
+    background: #fff8d6;
+    border-left: 3px solid #ffb000;
+    color: #5f4b00;
+    font-size: 12px;
+}

@@ -9,6 +9,7 @@ from urllib.parse import urlsplit,urlunsplit
 from mitmproxy import http
 from patchright.async_api import async_playwright
 import platform
+from . import reddit_render as render
 
 REDDIT_WEB_HOSTS = {"reddit.com","www.reddit.com"}
 REDDIT_API_HOSTS = {
@@ -39,11 +40,36 @@ REDDIT_APP_USER_AGENTS = (
     "iReddit",
 )
 
+#headers a browser adds to page navigations that must not reach oauth.reddit.com
+BROWSER_NAVIGATION_HEADERS = (
+    "Referer",
+    "Origin",
+    "Cookie",
+    "Upgrade-Insecure-Requests",
+    "Sec-Fetch-Site",
+    "Sec-Fetch-Mode",
+    "Sec-Fetch-Dest",
+    "Sec-Fetch-User",
+)
+
+#public Reddit archive (no account needed); used when Reddit blocks anonymous
+#tokens from reading comments
+ARCHIVE_API = "https://arctic-shift.photon-reddit.com/api"
+ARCHIVE_USER_AGENT = "legacyiOSProxy (reddit comments fallback)"
+ARCHIVE_CACHE_SECONDS = 300
+COMMENTS_PATH_RE = re.compile(r"^(?:/r/[^/]+)?/comments/([a-z0-9]+)(?:/|$)",re.IGNORECASE)
+
+ARCHIVE_NOTICE = (
+    "Comments come from a public Reddit archive (Arctic Shift), so they can be "
+    "a little out of date and sorted by score."
+)
+
 MODERN_USER_AGENT = "Mozilla/5.0 (iPhone; CPU iPhone OS 16_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.5 Mobile/15E148 Safari/604.1"
 
 LISTING_TEMPLATE = (Path(__package__).parent / "html" / "reddit_listing.html").read_text(encoding="utf-8")
 COMMENTS_TEMPLATE = (Path(__package__).parent / "html" / "reddit_comments.html").read_text(encoding="utf-8")
 REDDIT_CSS = (Path(__package__).parent / "css" / "reddit.css").read_text(encoding="utf-8")
+REDDIT_APP_CSS = (Path(__package__).parent / "css" / "reddit_app.css").read_text(encoding="utf-8")
 REDDIT_MOBILE_CSS = f"""
 <style id="legacy-proxy-mobile">
 {REDDIT_CSS}
@@ -72,7 +98,9 @@ def decode_jwt_exp(token: str) -> float:
     return 0.0
 
 class RedditProxy:
-    def __init__(self,cookie: str = "",token: str = "",client_id: str = "",client_secret: str = "",chrome_headless: bool = True,config = None):
+    def __init__(self,cookie: str = "",token: str = "",client_id: str = "",client_secret: str = "",chrome_headless: bool = True,config = None,archive_fallback: bool = False):
+        self.archive_fallback = archive_fallback
+        self._archive_cache = {}
         self.cookie = cookie.strip() if isinstance(cookie,str) else ""
         self.token = token.strip() if isinstance(token,str) else ""
         self.client_id = client_id.strip() if isinstance(client_id,str) else ""
@@ -324,6 +352,24 @@ class RedditProxy:
                     dest_parts = urlsplit(dest_url)
                     clean_path = dest_parts.path or "/"
 
+            #Reddit blocks anonymous guest tokens from reading comments, so
+            #without a Reddit app configured use the public archive instead
+            if (self.archive_fallback and flow.request.method == "GET"
+                    and not (self.client_id and self.client_secret)):
+                match = COMMENTS_PATH_RE.match(clean_path)
+                if match:
+                    thread = await self.fetch_archived_thread(match.group(1).lower())
+                    if thread:
+                        print(f"[INFO] serving Reddit comments for {match.group(1)} from the archive")
+                        flow.response = http.Response.make(
+                            200,
+                            self._render_comments(
+                                thread,clean_path,parts.query,
+                                notice=ARCHIVE_NOTICE).encode("utf-8"),
+                            {"Content-Type": "text/html; charset=utf-8","Cache-Control": "no-store"},
+                        )
+                        return True
+
             active_token = await self.get_token_async()
             api_path = clean_path.rstrip("/") or "/"
             if not api_path.endswith(".json"):
@@ -333,169 +379,126 @@ class RedditProxy:
             if active_token:
                 flow.request.headers["Authorization"] = f"Bearer {active_token}"
             flow.request.headers["User-Agent"] = MODERN_USER_AGENT
+            #this is now an API call, not a page navigation: drop the browser
+            #navigation headers. A Referer like "http://reddit.com/" (added by
+            #Safari when following a link) makes Reddit's edge answer
+            #"403 blocked by network security" on the oauth host.
+            for header in BROWSER_NAVIGATION_HEADERS:
+                flow.request.headers.pop(header,None)
+            flow.request.headers["Accept"] = "application/json"
             return False
 
         return False
 
-    def _time_ago(self,created_utc):
-        import datetime
-        diff = int(datetime.datetime.now(datetime.timezone.utc).timestamp()-(created_utc or 0))
-        if diff < 60:
-            return "just now"
-        elif diff < 3600:
-            return f"{diff//60} minutes ago"
-        elif diff < 86400:
-            return f"{diff//3600} hours ago"
+    @staticmethod
+    def _sort_comments_by_score(nodes):
+        nodes.sort(key=lambda node: -((node.get("data") or {}).get("score") or 0))
+        for node in nodes:
+            replies = (node.get("data") or {}).get("replies")
+            if isinstance(replies,dict):
+                RedditProxy._sort_comments_by_score(
+                    (replies.get("data") or {}).get("children") or [])
+
+    async def fetch_archived_thread(self,post_id):
+        """Post + comment tree from the public archive, in Reddit's JSON shape."""
+        cached = self._archive_cache.get(post_id)
+        if cached and time.time()-cached[0] < ARCHIVE_CACHE_SECONDS:
+            return cached[1]
+
+        def get(path):
+            request = urllib.request.Request(
+                f"{ARCHIVE_API}/{path}",headers={"User-Agent": ARCHIVE_USER_AGENT})
+            with urllib.request.urlopen(request,timeout=20) as response:
+                return json.loads(response.read().decode("utf-8")).get("data") or []
+
+        loop = asyncio.get_running_loop()
+        try:
+            posts,tree = await asyncio.gather(
+                loop.run_in_executor(None,get,f"posts/ids?ids=t3_{post_id}"),
+                loop.run_in_executor(None,get,f"comments/tree?link_id=t3_{post_id}&limit=500"),
+            )
+        except Exception as e:
+            print(f"[WARN] Reddit archive fallback failed for {post_id}: {type(e).__name__}: {e}")
+            return None
+        if not posts:
+            return None
+        self._sort_comments_by_score(tree)
+        thread = [
+            {"kind":"Listing","data":{"children":[{"kind":"t3","data":posts[0]}]}},
+            {"kind":"Listing","data":{"children":tree}},
+        ]
+        self._archive_cache[post_id] = (time.time(),thread)
+        return thread
+
+    def _render_blocked_page(self,status,has_app_credentials):
+        """Explain a Reddit 401/403/429 instead of showing its 190 KB block page."""
+        if has_app_credentials:
+            detail = (
+                "<p>Reddit rejected the request even though a Reddit app is configured. "
+                "Check that <code>reddit_client_id</code> and <code>reddit_client_secret</code> "
+                "in <code>config.json</code> are correct, and wait a few minutes if "
+                "you were rate limited (429).</p>"
+            )
         else:
-            return f"{diff//86400} days ago"
+            detail = (
+                "<p>Reddit only lets its anonymous guest token read listings, so posts and "
+                "comments are blocked (&ldquo;blocked by network security&rdquo;). "
+                "To fix it, create a free app for your own Reddit account:</p><ol>"
+                '<li>Open <b>reddit.com/prefs/apps</b> and press <i>create another app</i>.</li>'
+                "<li>Choose type <b>script</b>, any name, and "
+                "<code>http://localhost:8080</code> as redirect URI.</li>"
+                "<li>Copy the id (under the app name) and the secret into "
+                "<code>config.json</code> as <code>reddit_client_id</code> and "
+                "<code>reddit_client_secret</code>, then restart the proxy.</li></ol>"
+            )
+        header = render.render_header(render.parse_context("/",""))
+        return self._fill_template(LISTING_TEMPLATE,{
+            "title": f"Reddit {status}",
+            "css": REDDIT_APP_CSS,
+            "header": header,
+            "content": (
+                '<div class="rp-post"><div class="rp-main">'
+                f'<div class="rp-ptitle">Reddit answered {int(status)}</div>'
+                f'<div class="rp-body">{detail}</div></div></div>'
+            ),
+        })
+
+    def _time_ago(self,created_utc):
+        return render.time_ago(created_utc)
 
     def _render_comment_tree(self,comments):
-        import html
-        html_out = []
-        for c in comments:
-            if c.get("kind") != "t1":
-                continue
-            cd = c.get("data", {})
-            author = html.escape(cd.get("author","[deleted]"))
-            body = cd.get("body","")
-            body_html = "<br/>".join(html.escape(line) for line in body.split("\n"))
-            score = cd.get("score",0)
-            created = self._time_ago(cd.get("created_utc",0))
+        return render.render_comment_tree(comments)
 
-            replies_data = cd.get("replies")
-            replies_html = ""
-            if isinstance(replies_data,dict):
-                child_comments = replies_data.get("data",{}).get("children",[])
-                if child_comments:
-                    replies_html = f'<div class="child">{self._render_comment_tree(child_comments)}</div>'
-
-            html_out.append(f'''
-            <div class="thing comment" data-fullname="{cd.get('name','')}">
-                <div class="entry unvoted">
-                    <p class="tagline">
-                        <a href="/user/{author}" class="author">{author}</a>
-                        <span class="score unvoted">{score} points</span>
-                        <time>{created}</time>
-                    </p>
-                    <div class="usertext-body">
-                        <div class="md"><p>{body_html}</p></div>
-                    </div>
-                    {replies_html}
-                </div>
-            </div>
-            ''')
-        return "".join(html_out)
+    @staticmethod
+    def _fill_template(template,values):
+        """Single-pass {{name}} substitution (user text can't inject markers)."""
+        return re.sub(
+            r"\{\{(\w+)\}\}",
+            lambda match: values.get(match.group(1),match.group(0)),
+            template,
+        )
 
     def _render_listing(self,data,current_path,query):
-        import html
-        children = data.get("data", {}).get("children", [])
-        after = data.get("data", {}).get("after")
+        context = render.parse_context(current_path,query)
+        return self._fill_template(LISTING_TEMPLATE,{
+            "title": render.esc(f'{context["title"]} : reddit.com'),
+            "css": REDDIT_APP_CSS,
+            "header": render.render_header(context),
+            "content": render.render_listing_content(data,context),
+        })
 
-        #detect subreddit from path
-        subreddit = "reddit"
-        if "/r/" in current_path:
-            parts = current_path.strip("/").split("/")
-            if len(parts) >= 2 and parts[0] == "r":
-                subreddit = parts[1]
-
-        items_html = []
-        for i, child in enumerate(children, start=1):
-            p = child.get("data", {})
-            title = html.escape(p.get("title", ""))
-            url = html.escape(p.get("url", ""))
-            permalink = html.escape(p.get("permalink", ""))
-            author = html.escape(p.get("author", ""))
-            sub = html.escape(p.get("subreddit", ""))
-            score = p.get("score", 0)
-            num_comments = p.get("num_comments", 0)
-            domain = html.escape(p.get("domain", f"self.{sub}"))
-            created = self._time_ago(p.get("created_utc", 0))
-            thumbnail = p.get("thumbnail", "")
-
-            target_url = url if url.startswith("http") and not url.startswith("https://www.reddit.com") else permalink
-
-            thumb_html = ""
-            if thumbnail and thumbnail.startswith("http"):
-                thumb_html = f'<a class="thumbnail" href="{target_url}"><img src="{html.escape(thumbnail)}" width="70" height="50" /></a>'
-
-            item = f'''
-            <div class="thing link" data-fullname="{p.get('name', '')}">
-                <span class="rank">{i}</span>
-                <div class="midcol unvoted">
-                    <div class="arrow up"></div>
-                    <div class="score unvoted">{score}</div>
-                    <div class="arrow down"></div>
-                </div>
-                {thumb_html}
-                <div class="entry unvoted">
-                    <p class="title">
-                        <a class="title" href="{target_url}">{title}</a>
-                        <span class="domain">(<a href="/domain/{domain}/">{domain}</a>)</span>
-                    </p>
-                    <p class="tagline">submitted {created} by <a href="/user/{author}" class="author">{author}</a> to <a href="/r/{sub}/" class="subreddit">r/{sub}</a></p>
-                    <ul class="flat-list buttons">
-                        <li class="first"><a href="{permalink}" class="comments">{num_comments} comments</a></li>
-                    </ul>
-                </div>
-            </div>
-            '''
-            items_html.append(item)
-
-        nav_html = '<div class="nav-buttons">'
-        if after:
-            nav_html += f'<span class="nextprev">view more: <a href="?after={after}" rel="nofollow next">next &rsaquo;</a></span>'
-        nav_html += "</div>"
-
-        base_link = f"/{subreddit}" if subreddit != "reddit" else ""
-        return (
-            LISTING_TEMPLATE
-            .replace("{{title}}", f"{subreddit}: reddit.com")
-            .replace("{{css}}", REDDIT_CSS)
-            .replace("{{subreddit_name}}", subreddit)
-            .replace("{{subreddit_url}}", base_link or "/")
-            .replace("{{tab_hot_class}}", "selected" if "hot" in current_path or current_path.endswith(("/", subreddit)) else "")
-            .replace("{{tab_new_class}}", "selected" if "new" in current_path else "")
-            .replace("{{tab_top_class}}", "selected" if "top" in current_path else "")
-            .replace("{{items}}", "\n".join(items_html))
-            .replace("{{pagination}}", nav_html)
-        )
-
-    def _render_comments(self, data, current_path, query):
-        import html
+    def _render_comments(self,data,current_path,query,notice=""):
+        context = render.parse_context(current_path,query)
+        context["notice"] = notice
         post = data[0]["data"]["children"][0]["data"]
-        comments = data[1]["data"]["children"]
-
-        title = html.escape(post.get("title", ""))
-        author = html.escape(post.get("author", ""))
-        sub = html.escape(post.get("subreddit", ""))
-        score = post.get("score", 0)
-        num_comments = post.get("num_comments", 0)
-        created = self._time_ago(post.get("created_utc", 0))
-        selftext = post.get("selftext", "")
-        selftext_html = "<br/>".join(html.escape(line) for line in selftext.split("\n")) if selftext else ""
-        url = html.escape(post.get("url", ""))
-
-        media_html = ""
-        if url.endswith((".jpg", ".jpeg", ".png", ".gif", ".webp")):
-            media_html = f'<div class="media-preview"><a href="{url}"><img src="{url}" style="max-width:100%; height:auto; display:block; margin: 8px 0;" /></a></div>'
-
-        comments_html = self._render_comment_tree(comments)
-
-        return (
-            COMMENTS_TEMPLATE
-            .replace("{{title}}",title)
-            .replace("{{subreddit_name}}",sub)
-            .replace("{{subreddit_url}}",sub)
-            .replace("{{css}}",REDDIT_CSS)
-            .replace("{{score}}",str(score))
-            .replace("{{url}}",url)
-            .replace("{{created}}",created)
-            .replace("{{author}}",author)
-            .replace("{{media}}",media_html)
-            .replace("{{selftext}}",f'<div class="usertext-body"><div class="md"><p>{selftext_html}</p></div></div>' if selftext_html else "")
-            .replace("{{num_comments}}",str(num_comments))
-            .replace("{{comments}}",comments_html)
-        )
+        sub = post.get("subreddit") or ""
+        context.update(kind="sub",sub=sub,base=f"/r/{sub}",title=f"r/{sub}",sort="")
+        return self._fill_template(COMMENTS_TEMPLATE,{
+            "title": render.esc(f'{post.get("title","")} : {sub}'),
+            "css": REDDIT_APP_CSS,
+            "header": render.render_header(context),
+            "content": render.render_comments_content(data,context),
+        })
 
     def is_api_request(self,flow,path):
         accept = flow.request.headers.get("Accept","").lower()
@@ -522,6 +525,18 @@ class RedditProxy:
             return
 
         content_type = flow.response.headers.get("Content-Type","").lower()
+
+        status = getattr(flow.response,"status_code",200)
+        if isinstance(status,int) and status in {401,403,429}:
+            has_auth = "Authorization" in flow.request.headers
+            print(
+                f"[WARN] Reddit answered {status} for {flow.request.url} "
+                f"(Authorization sent: {has_auth}, proxy token valid: {self.is_token_valid()})"
+            )
+            if getattr(flow,"metadata",{}).get("reddit_render_html"):
+                flow.response.text = self._render_blocked_page(status,bool(self.client_id and self.client_secret))
+                flow.response.headers["Content-Type"] = "text/html; charset=utf-8"
+                return True
 
         if "application/json" in content_type:
             #fix &amp; in json responses

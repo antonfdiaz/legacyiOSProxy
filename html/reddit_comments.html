@@ -3,48 +3,29 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1.0">
-    <title>{{title}} : {{subreddit_name}}</title>
+    <title>{{title}}</title>
     <link rel="shortcut icon" href="http://www.redditstatic.com/favicon.ico" type="image/x-icon">
     <link rel="apple-touch-icon-precomposed" href="http://www.redditstatic.com/icon-touch.png">
     <style id="legacy-proxy-mobile">
 {{css}}
     </style>
+    <script>
+    function rpToggle(head,e) {
+        e = e || window.event;
+        var target = e.target || e.srcElement;
+        if (target && target.tagName === "A") { return; }
+        var comment = head.parentNode;
+        var collapsed = / rp-collapsed/.test(" " + comment.className);
+        comment.className = collapsed
+            ? comment.className.replace(/\s*rp-collapsed/, "")
+            : comment.className + " rp-collapsed";
+        var arrow = head.getElementsByTagName("span")[0];
+        if (arrow) { arrow.innerHTML = collapsed ? "[&ndash;]" : "[+]"; }
+    }
+    </script>
 </head>
 <body class="comments-page">
-    <div id="header">
-        <div id="header-bottom-left">
-            <a href="https://reddit.com"><img src="/images/reddit.png" alt="Reddit"></a>
-            <span class="pagename selected"><a href="{{subreddit_url}}">{{subreddit_name}}</a></span>
-            <ul class="tabmenu">
-                <li class="{{tab_hot_class}}"><a href="{{subreddit_url}}/hot">what's hot</a></li>
-                <li class="{{tab_new_class}}"><a href="{{subreddit_url}}/new">new</a></li>
-                <li class="{{tab_new_class}}"><a href="{{subreddit_url}}/controversial">controversial</a></li>
-                <li class="{{tab_top_class}}"><a href="{{subreddit_url}}/top">top</a></li>
-            </ul>
-        </div>
-    </div>
-    <div class="content">
-        <div id="siteTable" class="sitetable linklisting">
-            <div class="thing link">
-                <div class="midcol unvoted">
-                    <div class="arrow up"></div>
-                    <div class="score unvoted">{{score}}</div>
-                    <div class="arrow down"></div>
-                </div>
-                <div class="entry unvoted">
-                    <p class="title"><a class="title" href="{{url}}">{{title}}</a></p>
-                    <p class="tagline">submitted {{created}} by <a href="/user/{{author}}" class="author">{{author}}</a> to <a href="{{subreddit_url}}" class="subreddit">{{subreddit_name}}</a></p>
-                    {{media}}
-                    {{selftext}}
-                    <ul class="flat-list buttons">
-                        <li class="first"><a href="#" class="comments">{{num_comments}} comments</a></li>
-                    </ul>
-                </div>
-            </div>
-        </div>
-        <div class="commentarea">
-{{comments}}
-        </div>
-    </div>
+{{header}}
+{{content}}
 </body>
 </html>

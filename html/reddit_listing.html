@@ -11,25 +11,7 @@
     </style>
 </head>
 <body class="listing-page">
-    <div id="header">
-        <div id="header-bottom-left">
-            &nbsp;&nbsp;<a href="https://reddit.com"><img src="/images/reddit.png" alt="Reddit"></a>
-            <span class="pagename selected"><a href="{{subreddit_url}}">{{subreddit_name}}</a></span>
-            <ul class="tabmenu">
-                <li class="{{tab_hot_class}}"><a href="{{subreddit_url}}/hot">what's hot</a></li>
-                <li class="{{tab_new_class}}"><a href="{{subreddit_url}}/new">new</a></li>
-                <li class="{{tab_new_class}}"><a href="{{subreddit_url}}/controversial">controversial</a></li>
-                <li class="{{tab_top_class}}"><a href="{{subreddit_url}}/top">top</a></li>
-            </ul>
-        </div>
-    </div>
-    <div class="content">
-        <div id="siteTable" class="sitetable linklisting">
-{{items}}
-        </div>
-        <div class="nav-buttons">
-{{pagination}}
-        </div>
-    </div>
+{{header}}
+{{content}}
 </body>
 </html>

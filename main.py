@@ -101,6 +101,7 @@ class InterceptAddon:
             client_secret=getattr(self.config.services,"reddit_client_secret",""),
             chrome_headless=self.config.general.chrome_headless,
             config=self.config,
+            archive_fallback=True,
         ) if config.services.reddit else None
         self.wikipedia = WikipediaProxy() if config.services.wikipedia else None
         self.google_earth = GoogleEarthProxy() if getattr(config.services, "google_earth", True) else None
