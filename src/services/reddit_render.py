@@ -431,7 +431,9 @@ def render_listing_content(data,context):
         body = '<div class="rp-empty">nothing here</div>'
     else:
         body = "\n".join(items)
-    return (f'<div class="rp-list">{body}</div>'
+    notice = (f'<div class="rp-notice">{esc(context["notice"])}</div>'
+              if context.get("notice") else "")
+    return (notice + f'<div class="rp-list">{body}</div>'
             + render_pagination(data.get("data") or {},params,len(items)))
 
 

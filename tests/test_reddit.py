@@ -230,6 +230,113 @@ class TestRedditProxy(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([c["data"]["name"] for c in nested],["t1_r2","t1_r1"])
         self.assertEqual(thread[0]["data"]["children"][0]["kind"],"t3")
 
+    async def test_subreddit_search_served_from_archive(self):
+        proxy = RedditProxy(token="t",archive_fallback=True)
+        seen = {}
+        async def fake_search(subreddit,query):
+            seen.update(subreddit=subreddit,query=query)
+            return [{"name":"t3_x","title":"Found it","subreddit":subreddit,"author":"a","score":3,
+                     "num_comments":1,"created_utc":1700000000,"permalink":"/r/jailbreak/comments/x/f/",
+                     "url":"https://example.com","domain":"example.com"}]
+        proxy.fetch_archived_search = fake_search
+        flow = self._create_flow("https://www.reddit.com/r/jailbreak/search?q=ios+6&restrict_sr=on")
+        flow.request.method = "GET"
+        self.assertTrue(await proxy.request(flow))
+        self.assertEqual(seen,{"subreddit":"jailbreak","query":"ios 6"})
+        body = flow.response.text
+        self.assertIn("Found it",body)
+        self.assertIn("newest matches first",body)
+
+    async def test_global_search_shows_help_with_subreddit_shortcut(self):
+        proxy = RedditProxy(token="t",archive_fallback=True)
+        flow = self._create_flow("https://www.reddit.com/search?q=python")
+        flow.request.method = "GET"
+        self.assertTrue(await proxy.request(flow))
+        body = flow.response.text
+        self.assertIn("isn&rsquo;t available",body)
+        self.assertIn('href="/r/python/"',body)
+
+    async def test_global_search_help_escapes_query(self):
+        proxy = RedditProxy(token="t",archive_fallback=True)
+        flow = self._create_flow("https://www.reddit.com/search?q=%3Cscript%3E")
+        flow.request.method = "GET"
+        await proxy.request(flow)
+        self.assertNotIn("<script>",flow.response.text)
+
+    async def test_search_archive_failure_falls_back_to_reddit(self):
+        proxy = RedditProxy(token="t",archive_fallback=True)
+        async def fake_search(subreddit,query):
+            return None
+        proxy.fetch_archived_search = fake_search
+        flow = self._create_flow("https://www.reddit.com/r/jailbreak/search?q=x")
+        self.assertFalse(await proxy.request(flow))
+        self.assertTrue(flow.request.url.startswith("https://oauth.reddit.com/r/jailbreak/search.json"))
+
+    async def test_app_comments_request_served_as_reddit_json(self):
+        import json as jsonlib
+        proxy = RedditProxy(token="t",archive_fallback=True)
+        thread = self._archived_thread()
+        calls = []
+        async def fake_fetch(post_id):
+            calls.append(post_id)
+            return thread
+        proxy.fetch_archived_thread = fake_fetch
+        flow = self._create_flow(
+            "https://oauth.reddit.com/comments/1y6xv5m/.json?sort=top&limit=200",
+            headers={"User-Agent": "Reddit/1.0 (iPod; iOS 6.1.3)","Authorization": "Bearer x"})
+        flow.request.method = "GET"
+        self.assertTrue(await proxy.request(flow))
+        self.assertEqual(calls,["1y6xv5m"])
+        self.assertIn("application/json",flow.response.headers["Content-Type"])
+        data = jsonlib.loads(flow.response.text)
+        self.assertEqual(len(data),2)
+        comment = data[1]["data"]["children"][0]["data"]
+        self.assertIn("&lt;div class=",comment["body_html"])
+        self.assertIn("archived comment",comment["body_html"])
+        #the cached thread used by the web frontend stays untouched
+        self.assertNotIn("body_html",thread[1]["data"]["children"][0]["data"])
+
+    async def test_app_listing_requests_not_intercepted(self):
+        proxy = RedditProxy(token="t",archive_fallback=True)
+        async def fake_fetch(post_id):
+            raise AssertionError("must not be called")
+        proxy.fetch_archived_thread = fake_fetch
+        flow = self._create_flow("https://oauth.reddit.com/.json?limit=25",headers={"User-Agent": "Reddit/1.0"})
+        flow.request.method = "GET"
+        self.assertFalse(await proxy.request(flow))
+
+    def test_archive_get_retries_busy_server(self):
+        import io, json as jsonlib, urllib.error
+        from unittest.mock import patch
+        from src.services import reddit as reddit_module
+        class Ok:
+            def read(self): return jsonlib.dumps({"data":[1,2]}).encode()
+            def __enter__(self): return self
+            def __exit__(self,*a): return False
+        attempts = []
+        def fake_urlopen(request,timeout=None):
+            attempts.append(1)
+            if len(attempts) < 3:
+                raise urllib.error.HTTPError(request.full_url,422,"busy",{},io.BytesIO(b"{}"))
+            return Ok()
+        with patch.object(reddit_module.urllib.request,"urlopen",fake_urlopen), \
+                patch.object(reddit_module.time,"sleep",lambda s: None):
+            self.assertEqual(reddit_module.archive_get("posts/ids?ids=t3_x"),[1,2])
+        self.assertEqual(len(attempts),3)
+
+    def test_archive_get_does_not_retry_client_errors(self):
+        import io, urllib.error
+        from unittest.mock import patch
+        from src.services import reddit as reddit_module
+        attempts = []
+        def fake_urlopen(request,timeout=None):
+            attempts.append(1)
+            raise urllib.error.HTTPError(request.full_url,400,"bad",{},io.BytesIO(b"{}"))
+        with patch.object(reddit_module.urllib.request,"urlopen",fake_urlopen):
+            with self.assertRaises(urllib.error.HTTPError):
+                reddit_module.archive_get("posts/search?x=1")
+        self.assertEqual(len(attempts),1)
+
     async def test_app_user_agent_not_redirected(self):
         """Test requests with Reddit App User-Agent are not redirected to old.reddit.com."""
         flow = self._create_flow(

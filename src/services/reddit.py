@@ -1,8 +1,11 @@
 import re
+import copy
 import json
 import time
 import base64
 import asyncio
+import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from urllib.parse import urlsplit,urlunsplit
@@ -57,6 +60,12 @@ BROWSER_NAVIGATION_HEADERS = (
 ARCHIVE_API = "https://arctic-shift.photon-reddit.com/api"
 ARCHIVE_USER_AGENT = "legacyiOSProxy (reddit comments fallback)"
 ARCHIVE_CACHE_SECONDS = 300
+SEARCH_PATH_RE = re.compile(r"^(?:/r/([^/]+))?/search/?$",re.IGNORECASE)
+SUBREDDIT_NAME_RE = re.compile(r"^[A-Za-z0-9_]{2,21}$")
+SEARCH_NOTICE = (
+    "Search comes from a public Reddit archive: newest matches first, "
+    "and only inside one subreddit."
+)
 COMMENTS_PATH_RE = re.compile(r"^(?:/r/[^/]+)?/comments/([a-z0-9]+)(?:/|$)",re.IGNORECASE)
 
 ARCHIVE_NOTICE = (
@@ -96,6 +105,25 @@ def decode_jwt_exp(token: str) -> float:
     except Exception:
         pass
     return 0.0
+
+def archive_get(path,attempts=3):
+    """GET from the archive API (blocking; run in an executor).
+
+    The archive answers 422 "Timeout. Maybe slow down a bit" (or 429/5xx) when it
+    is busy, so retry a couple of times with a short growing pause.
+    """
+    request = urllib.request.Request(
+        f"{ARCHIVE_API}/{path}",headers={"User-Agent": ARCHIVE_USER_AGENT})
+    for attempt in range(attempts):
+        try:
+            with urllib.request.urlopen(request,timeout=25) as response:
+                return json.loads(response.read().decode("utf-8")).get("data") or []
+        except urllib.error.HTTPError as e:
+            retryable = e.code in (422,429) or e.code >= 500
+            if not retryable or attempt == attempts-1:
+                raise
+            time.sleep(1.5*(attempt+1))
+
 
 class RedditProxy:
     def __init__(self,cookie: str = "",token: str = "",client_id: str = "",client_secret: str = "",chrome_headless: bool = True,config = None,archive_fallback: bool = False):
@@ -322,6 +350,27 @@ class RedditProxy:
 
         #check if this is an api/data request (e.g. alien blue, reddit app, json endpoints)
         is_api = host in REDDIT_API_HOSTS or ((host in REDDIT_WEB_HOSTS or host == "api.reddit.com") and self.is_api_request(flow, parts.path))
+        if (is_api and self.archive_fallback and flow.request.method == "GET"
+                and not (self.client_id and self.client_secret)
+                and (host in REDDIT_WEB_HOSTS or host in {"oauth.reddit.com","api.reddit.com"})):
+            #Reddit apps: comments are blocked for guest tokens, serve them from the archive
+            app_path = parts.path[:-5] if parts.path.endswith(".json") else parts.path
+            match = COMMENTS_PATH_RE.match(app_path.rstrip("/")+"/")
+            if match:
+                thread = await self.fetch_archived_thread(match.group(1).lower())
+                if thread:
+                    print(f"[INFO] serving Reddit app comments for {match.group(1)} from the archive")
+                    flow.response = http.Response.make(
+                        200,
+                        json.dumps(self._with_html_fields(copy.deepcopy(thread))).encode("utf-8"),
+                        {
+                            "Content-Type": "application/json; charset=utf-8",
+                            "Cache-Control": "no-store",
+                            "Access-Control-Allow-Origin": "*",
+                        },
+                    )
+                    return True
+
         if is_api:
             active_token = await self.get_token_async()
             if self.cookie:
@@ -352,10 +401,31 @@ class RedditProxy:
                     dest_parts = urlsplit(dest_url)
                     clean_path = dest_parts.path or "/"
 
-            #Reddit blocks anonymous guest tokens from reading comments, so
-            #without a Reddit app configured use the public archive instead
+            #Reddit blocks anonymous guest tokens from reading comments and
+            #search, so without a Reddit app configured use the public archive
             if (self.archive_fallback and flow.request.method == "GET"
                     and not (self.client_id and self.client_secret)):
+                search = SEARCH_PATH_RE.match(clean_path)
+                if search:
+                    query_text = urllib.parse.parse_qs(parts.query).get("q",[""])[0].strip()
+                    subreddit = search.group(1)
+                    page = None
+                    if subreddit and query_text:
+                        posts = await self.fetch_archived_search(subreddit,query_text)
+                        if posts is not None:
+                            listing = {"kind":"Listing","data":{
+                                "children":[{"kind":"t3","data":post} for post in posts],
+                                "after":None,"before":None}}
+                            page = self._render_listing(
+                                listing,clean_path,parts.query,notice=SEARCH_NOTICE)
+                    elif not subreddit:
+                        page = self._render_search_help(query_text)
+                    if page:
+                        flow.response = http.Response.make(
+                            200,page.encode("utf-8"),
+                            {"Content-Type": "text/html; charset=utf-8","Cache-Control": "no-store"})
+                        return True
+
                 match = COMMENTS_PATH_RE.match(clean_path)
                 if match:
                     thread = await self.fetch_archived_thread(match.group(1).lower())
@@ -405,17 +475,11 @@ class RedditProxy:
         if cached and time.time()-cached[0] < ARCHIVE_CACHE_SECONDS:
             return cached[1]
 
-        def get(path):
-            request = urllib.request.Request(
-                f"{ARCHIVE_API}/{path}",headers={"User-Agent": ARCHIVE_USER_AGENT})
-            with urllib.request.urlopen(request,timeout=20) as response:
-                return json.loads(response.read().decode("utf-8")).get("data") or []
-
         loop = asyncio.get_running_loop()
         try:
             posts,tree = await asyncio.gather(
-                loop.run_in_executor(None,get,f"posts/ids?ids=t3_{post_id}"),
-                loop.run_in_executor(None,get,f"comments/tree?link_id=t3_{post_id}&limit=500"),
+                loop.run_in_executor(None,archive_get,f"posts/ids?ids=t3_{post_id}"),
+                loop.run_in_executor(None,archive_get,f"comments/tree?link_id=t3_{post_id}&limit=500"),
             )
         except Exception as e:
             print(f"[WARN] Reddit archive fallback failed for {post_id}: {type(e).__name__}: {e}")
@@ -428,6 +492,74 @@ class RedditProxy:
             {"kind":"Listing","data":{"children":tree}},
         ]
         self._archive_cache[post_id] = (time.time(),thread)
+        return thread
+
+    async def fetch_archived_search(self,subreddit,query):
+        """Posts in one subreddit matching a query, newest first, or None."""
+        key = ("search",subreddit.lower(),query.lower())
+        cached = self._archive_cache.get(key)
+        if cached and time.time()-cached[0] < ARCHIVE_CACHE_SECONDS:
+            return cached[1]
+
+        params = urllib.parse.urlencode({
+            "subreddit": subreddit,"query": query,"limit": 50,"sort": "desc"})
+
+        try:
+            posts = await asyncio.get_running_loop().run_in_executor(
+                None,archive_get,f"posts/search?{params}")
+        except Exception as e:
+            print(f"[WARN] Reddit archive search failed: {type(e).__name__}: {e}")
+            return None
+        self._archive_cache[key] = (time.time(),posts)
+        return posts
+
+    def _render_search_help(self,query):
+        """Global search isn't possible without Reddit's API: explain and offer a shortcut."""
+        import html as htmllib
+        shortcut = ""
+        if SUBREDDIT_NAME_RE.match(query or ""):
+            name = htmllib.escape(query)
+            shortcut = f'<p>Open the subreddit <a href="/r/{name}/"><b>r/{name}</b></a>.</p>'
+        context = render.parse_context("/search",urllib.parse.urlencode({"q": query}))
+        return self._fill_template(LISTING_TEMPLATE,{
+            "title": "Reddit search",
+            "css": REDDIT_APP_CSS,
+            "header": render.render_header(context),
+            "content": (
+                '<div class="rp-post"><div class="rp-main">'
+                '<div class="rp-ptitle">Searching all of Reddit isn&rsquo;t available</div>'
+                '<div class="rp-body"><p>Reddit blocks site-wide search for this proxy. '
+                "You can still search <b>inside one subreddit</b>: open it and use its search box.</p>"
+                f"{shortcut}</div></div></div>"
+            ),
+        })
+
+    @staticmethod
+    def _with_html_fields(thread):
+        """Reddit apps read body_html/selftext_html; the archive only has plain text."""
+        import html as htmllib
+
+        def to_html(text):
+            paragraphs = [
+                "<p>"+htmllib.escape(part).replace("\n","<br>")+"</p>"
+                for part in (text or "").split("\n\n") if part.strip()
+            ]
+            return htmllib.escape('<div class="md">'+"".join(paragraphs)+"</div>")
+
+        def walk(nodes):
+            for node in nodes or []:
+                item = node.get("data") or {}
+                if node.get("kind") == "t1":
+                    item.setdefault("body_html",to_html(item.get("body")))
+                    replies = item.get("replies")
+                    if isinstance(replies,dict):
+                        walk((replies.get("data") or {}).get("children"))
+                elif node.get("kind") == "t3":
+                    item.setdefault("selftext_html",
+                                    to_html(item.get("selftext")) if item.get("selftext") else None)
+
+        for listing in thread:
+            walk((listing.get("data") or {}).get("children"))
         return thread
 
     def _render_blocked_page(self,status,has_app_credentials):
@@ -478,8 +610,9 @@ class RedditProxy:
             template,
         )
 
-    def _render_listing(self,data,current_path,query):
+    def _render_listing(self,data,current_path,query,notice=""):
         context = render.parse_context(current_path,query)
+        context["notice"] = notice
         return self._fill_template(LISTING_TEMPLATE,{
             "title": render.esc(f'{context["title"]} : reddit.com'),
             "css": REDDIT_APP_CSS,
