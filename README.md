@@ -1,7 +1,7 @@
 # <img height="120" alt="legacyproxy-banner" src="https://github.com/user-attachments/assets/e1cf10e7-55da-4c6b-aa39-49d88f2606b1" />
 legacyiOSProxy is a MITM proxy that fixes some websites & apps on legacy iOS devices.
 
-Currently it fixes Reddit, Google Search, Wikipedia image loading, GitHub, the IMDb app, Google Earth, YouTube, and Twitter 5.12.
+Currently it fixes Reddit, Google Search (website and app), Wikipedia image loading, GitHub, the IMDb app, Google Earth, YouTube, and Twitter 5.12.
 Tested on iOS 3 (iPhone 3G), iOS 5 (iPhone 4S), iOS 6 (iPhone 4S), iOS 7 (iPhone 4S), iOS 8 (iPod touch 5) and iOS 9 (iPhone 4S). It works with every browser that uses WebKit on iOS (Chrome, Opera Mini, Safari, etc).
 
 <img height="250" alt="IMG_0040" src="https://github.com/user-attachments/assets/0d1ca776-de72-4435-ac21-155876e0d7ac" />
@@ -17,14 +17,22 @@ legacyiOSProxy adapts the CSS and HTML of the websites you visit in real time, s
 ## Website Fixes
 
 ### Reddit
-Uses a custom frontend that looks like old Reddit and gets the data from the Reddit API using the website token. The token is updated every 24 hours automatically so Reddit doesn't stop working in the device.
+Uses a custom frontend made for old devices that gets the data from the Reddit API using the website token. The token is updated every 24 hours automatically so Reddit doesn't stop working in the device.
+- Subreddit and front page lists with thumbnails, flairs, NSFW/pinned tags, sorting (hot, new, top, controversial, rising) and a time filter for top/controversial.
+- Posts show images, galleries, videos and link previews. Comments keep their formatting and links, can be collapsed by tapping them, and can be sorted.
+- User pages and subreddit search work too.
+
+**Comments and search**: Reddit doesn't let the automatic guest token read comments or search. Without a Reddit account the proxy gets them from a public Reddit archive instead, so comments can be a bit out of date, and search only works inside one subreddit (newest first). If you have a Reddit account you can create a free app at `reddit.com/prefs/apps` (type *script*) and put its id and secret in `config.json` as `reddit_client_id` and `reddit_client_secret`. Then everything comes straight from Reddit.
 
 ### Google Search
 Scrapes Google Search results and builds the results page from a local *HTML template*.
 The CSS applied is like the modern Google search.
-The All, Images and Videos tabs all work; Videos shows thumbnail, duration, source and a link straight to the video.
-Google looks better on iOS 5+.  
-**Note**: if Google Search doesn't work, **uncheck** "Chrome Headless" in the proxy settings.
+- The All, Images and Videos tabs all work. Images loads up to 150 pictures per search. Videos shows the thumbnail, duration, source and a link to the video.
+- Google looks better on iOS 5+.
+
+**Notes**:
+- If Google Search doesn't work, **uncheck** "Chrome Headless" in the proxy settings.
+- If Google asks for a CAPTCHA, solve it once in the Chrome window that the proxy opens and try again a bit later.
 
 ### Wikipedia
 Rewrites Wikimedia image URLs through the proxy and removes the unsupported `srcset`, `loading`, and `decoding` attributes from Wikipedia pages so images load correctly on legacy iOS Safari.
@@ -36,8 +44,15 @@ GitHub works better on iOS 6+.
 
 ## App Fixes
 
+### Google Search app
+Tested with Google 3.2.1 on iOS 6.1.3 (iPod touch 5).
+- Web results show up instead of Google's "update your browser" message.
+- The Images tab works and shows the pictures in the app's own grid. Opening a picture shows the small preview, not the full-size image.
+- Turn on Google in the proxy settings for it to work.
+
 ### Reddit
 Fixes iReddit, Alien Blue and the modern Reddit app. Uses the Reddit token for the API calls and fixes some other stuff. Login not tested.
+Comments in the apps come from the same public archive described above when no Reddit app is configured. This part is not tested on a real device yet.
 
 <img height="350" alt="IMG_0221" src="https://github.com/user-attachments/assets/3a1864d3-cc32-4d6a-98b1-97e820b4d3fb" />
 <img height="350" alt="IMG_0219" src="https://github.com/user-attachments/assets/bc0d3e37-41c8-479b-8c8f-7cb72063b75d" />
@@ -91,14 +106,24 @@ Then open Safari, go to `mitm.it` and install the iOS certificate.
 
 That's it! You can now use Google, Reddit, GitHub and more on your old iDevice!
 
+### Apps that can't be fixed
+Some apps can't be fixed with a proxy because the company shut down the server they talk to. For example the old Amazon app (iOS 6) shows an error because Amazon turned off its service, so there is nothing to translate.
+
 ## TODO
 To-do for website & app fixing. I will not be fixing websites that already work well with an app, such as YouTube, Instagram, etc.
 - [x] Google Search
   - [x] Modern homepage
   - [x] Web search
   - [x] Image search
+  - [x] Video search
+  - [x] Google Search app (web results and images)
+  - [ ] Full-size pictures in the Google app
 - [x] Reddit
   - [x] Browse Reddit
+  - [x] Posts, comments and user pages
+  - [x] Search inside a subreddit
+  - [ ] Search all of Reddit
+  - [ ] Test comments in the Reddit apps
 - [x] Wikipedia
   - [x] Image loading
   - [x] Fix CSS
