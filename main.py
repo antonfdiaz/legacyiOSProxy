@@ -8,6 +8,7 @@ from src.services.wikipedia import WikipediaProxy
 from src.services.google_earth import GoogleEarthProxy
 from src.services.youtube import YouTubeProxy
 from src.services.twitter import TwitterProxy
+from src.services.nytimes import NYTimesProxy
 from src.diagnostics.capture import capture_flow, capture_note
 from src.config import Config
 import src.compat as compat
@@ -107,6 +108,7 @@ class InterceptAddon:
         self.google_earth = GoogleEarthProxy() if getattr(config.services, "google_earth", True) else None
         self.youtube = YouTubeProxy(config=self.config) if getattr(config.services, "youtube", True) else None
         self.twitter = TwitterProxy(config=self.config) if getattr(config.services, "twitter", True) else None
+        self.nytimes = NYTimesProxy() if getattr(config.services, "nytimes", True) else None
 
     async def request(self,flow):
         path = urlparse(flow.request.url).path.lower()
@@ -306,6 +308,9 @@ class InterceptAddon:
             return
 
         if getattr(self, "twitter", None) and await self.twitter.request(flow):
+            return
+
+        if getattr(self, "nytimes", None) and await self.nytimes.request(flow):
             return
 
     def should_ignore_response(self,content_type):

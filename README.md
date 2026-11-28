@@ -1,7 +1,7 @@
 # <img height="120" alt="legacyproxy-banner" src="https://github.com/user-attachments/assets/e1cf10e7-55da-4c6b-aa39-49d88f2606b1" />
 legacyiOSProxy is a MITM proxy that fixes some websites & apps on legacy iOS devices.
 
-Currently it fixes Reddit, Google Search (website and app), Wikipedia image loading, GitHub, the IMDb app, Google Earth, YouTube, and Twitter 5.12.
+Currently it fixes Reddit, Google Search (website and app), Wikipedia image loading, GitHub, the IMDb app, Google Earth, YouTube, Twitter 5.12 and The New York Times app.
 Tested on iOS 3 (iPhone 3G), iOS 5 (iPhone 4S), iOS 6 (iPhone 4S), iOS 7 (iPhone 4S), iOS 8 (iPod touch 5) and iOS 9 (iPhone 4S). It works with every browser that uses WebKit on iOS (Chrome, Opera Mini, Safari, etc).
 
 <img height="250" alt="IMG_0040" src="https://github.com/user-attachments/assets/0d1ca776-de72-4435-ac21-155876e0d7ac" />
@@ -75,6 +75,13 @@ such as likes, comments, channel tabs, etc but the rest works well. Login not te
 <img height="350" alt="IMG_0014" src="https://github.com/user-attachments/assets/e8a2fb75-7215-40ac-939c-a0cdbaceacb2" />
 <img height="350" alt="IMG_0013" src="https://github.com/user-attachments/assets/dcad3bf1-c390-46c8-a5fc-910f0813c07b" />
 
+### The New York Times App
+Tested with NYTimes 3.9.1 on iOS 6.1.3 (iPod touch 5). **Some things fail, but in general it works.**
+- The old NYT servers no longer exist, so the app got stuck on "connecting to NYTimes...". The proxy now builds the news itself from NYT's public RSS feeds.
+- The front page and the section tabs load, with headlines, summaries and pictures. Open an article to read its summary and a link to the full story on nytimes.com. NYT doesn't give the full text for free, so you won't get it in the app.
+- Search is limited to the recent headlines, not the whole NYT archive.
+- Known problems: search can still crash the app, and I haven't tested every section or screen. Login and subscriptions don't work.
+
 ### Twitter App
 Tested with Twitter 5.12 on iOS 7 (iPhone 4S).
 - Requires disabling client-side SSL Certificate Pinning.
@@ -139,4 +146,7 @@ To-do for website & app fixing. I will not be fixing websites that already work 
 - [x] Google Earth App
 - [x] YouTube App
 - [x] Twitter App
+- [x] New York Times App (some things still fail)
+  - [x] Front page, sections and articles
+  - [ ] Search crashes the app
 - [ ] Stack Overflow
