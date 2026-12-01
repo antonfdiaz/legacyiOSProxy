@@ -373,6 +373,16 @@ class RedditProxy:
 
         if is_api:
             active_token = await self.get_token_async()
+            # Reddit's edge began rejecting the literal /r/<sub>/comments/
+            # route with a 403 even though listing endpoints still work.
+            # Redlib found that keeping the separator URL-encoded avoids
+            # that path rule while Reddit still routes it as a normal slash.
+            api_path = re.sub(
+                r"(?i)(/r/[^/]+)/(comments/)",
+                r"\1%2F\2",
+                parts.path,
+                count=1,
+            )
             if self.cookie:
                 existing_cookie = flow.request.headers.get("Cookie","")
                 if not existing_cookie:
@@ -382,7 +392,9 @@ class RedditProxy:
 
             if active_token:
                 if host in REDDIT_WEB_HOSTS or host == "api.reddit.com":
-                    flow.request.url = urlunsplit(("https","oauth.reddit.com",parts.path,parts.query,parts.fragment))
+                    flow.request.url = urlunsplit(("https","oauth.reddit.com",api_path,parts.query,parts.fragment))
+                elif api_path != parts.path:
+                    flow.request.url = urlunsplit((parts.scheme,parts.netloc,api_path,parts.query,parts.fragment))
                 flow.request.headers["Authorization"] = f"Bearer {active_token}"
 
             flow.request.headers["User-Agent"] = MODERN_USER_AGENT
