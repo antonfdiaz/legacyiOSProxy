@@ -130,7 +130,6 @@ To-do for website & app fixing. I will not be fixing websites that already work 
   - [x] Posts, comments and user pages
   - [x] Search inside a subreddit
   - [ ] Search all of Reddit
-  - [ ] Test comments in the Reddit apps
 - [x] Wikipedia
   - [x] Image loading
   - [x] Fix CSS
@@ -148,5 +147,5 @@ To-do for website & app fixing. I will not be fixing websites that already work 
 - [x] Twitter App
 - [x] New York Times App (some things still fail)
   - [x] Front page, sections and articles
-  - [ ] Search crashes the app
-- [ ] Stack Overflow
+  - [ ] Fix search page
+- [ ] Stack Overflow (maybe)
