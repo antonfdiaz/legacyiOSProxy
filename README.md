@@ -128,8 +128,9 @@ To-do for website & app fixing. I will not be fixing websites that already work 
 - [x] Reddit
   - [x] Browse Reddit
   - [x] Posts, comments and user pages
-  - [x] Search inside a subreddit
-  - [ ] Search all of Reddit
+  - [x] Search communities
+  - [ ] Search inside a subreddit
+  - [ ] Search posts
 - [x] Wikipedia
   - [x] Image loading
   - [x] Fix CSS
