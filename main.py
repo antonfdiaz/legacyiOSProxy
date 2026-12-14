@@ -1,5 +1,18 @@
 from mitmproxy import http,options
 from mitmproxy.tools.dump import DumpMaster
+import asyncio
+from pathlib import Path
+from urllib.parse import parse_qs,urlparse
+from PIL import Image
+import PIL
+import pystray
+from threading import Thread
+import sys
+import os
+
+if getattr(sys,"frozen",False):
+    os.chdir(sys._MEIPASS)
+
 from src.services.github import GitHubProxy
 from src.services.google import GoogleCaptchaError,GoogleScraper
 from src.services.imdb import IMDbProxy
@@ -12,21 +25,12 @@ from src.services.nytimes import NYTimesProxy
 from src.diagnostics.capture import capture_flow, capture_note
 from src.config import Config
 import src.compat as compat
-import asyncio
-from pathlib import Path
-from urllib.parse import parse_qs,urlparse
-from PIL import Image
-import PIL
-import pystray
-from threading import Thread
 from src.utils import set_config_value,get_ip_address
 from src.diagnostics.google_signin import (
     is_google_signin_response,
     log_identifier_compatibility,
     log_response as log_google_signin_response,
 )
-import os
-import sys
 
 VERSION = "0.9.3"
 

@@ -10,3 +10,5 @@ main.dist/
 main.app/
 node_modules/
 capture.log
+build/
+dist/
