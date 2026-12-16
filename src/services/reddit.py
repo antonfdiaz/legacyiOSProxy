@@ -31,7 +31,31 @@ REDDIT_IMAGE_HOSTS = {
 }
 REDDIT_HOSTS = REDDIT_WEB_HOSTS | REDDIT_API_HOSTS | REDDIT_IMAGE_HOSTS
 
-REDDIT_APP_CONFIG_JSON = b'{"experiments":{},"variables":{},"status":"ok"}'
+# Reddit 2.2's ABExperimentManager.parseConfig reads global, experiments
+# and buckets. Keep the optional experiments off for the guest client.
+REDDIT_APP_CONFIG_JSON = json.dumps({
+    "global": {
+        "app_version_check": {"min_version": 0},
+        "upload": {"image_url": {"image_url": "", "client_id": "", "disclaimer": ""}},
+        "info_url": {
+            "user_agreement": "https://www.reddit.com/policies/user-agreement",
+            "content_policy": "https://www.reddit.com/policies/content-policy",
+            "privacy_policy": "https://www.reddit.com/policies/privacy-policy",
+        },
+    },
+    "experiments": {
+        "content_type": {},
+        "domain_name": {"domain_aliases": {}},
+        "push_notification": {"cadance": 0},
+        "ads": {"mopub": {"active": False}},
+        "onboarding_random": {"active": False, "randomize": False},
+        "mainfeed_recommendation_tabs": {"active": False},
+        "mainfeed_content_carousel": {"active": False},
+        "login_enhancements": {"show_skip": True, "show_fb": False},
+    },
+    "buckets": [],
+    "reddit_url": "https://www.reddit.com",
+}).encode("utf-8")
 REDDIT_APP_AUTH_TOKEN_JSON = b'{"access_token":"legacy_proxy_token","token_type":"bearer","expires_in":86400,"scope":"*"}'
 
 REDDIT_APP_USER_AGENTS = (
@@ -280,9 +304,43 @@ class RedditProxy:
 
         parts = urlsplit(url)
 
-        #handle reddit mobile app config and handshake requests (v1.0 - v2.x+)
+        #The 2.x app requests its feed from the mobile gateway. Return a
+        #Reddit listing by forwarding to the public front-page listing API.
+        if (host in (REDDIT_HOSTS | {"old.reddit.com"})
+                and flow.request.method == "GET"
+                and parts.path.rstrip("/") == "/redditmobile/1/mainfeed"):
+            params = urllib.parse.parse_qs(parts.query)
+            sort = params.get("sort",["hot"])[0].lower()
+            if sort not in {"hot","new","top","rising","controversial"}:
+                sort = "hot"
+            query = {key: params[key][0] for key in ("after","before","count","limit","t")
+                     if params.get(key)}
+            query.setdefault("limit","25")
+            query.update({"raw_json":"1","sr_detail":"1"})
+            path = "/.json" if sort == "hot" else f"/{sort}.json"
+            flow.request.url = urlunsplit((
+                "https","oauth.reddit.com",path,urllib.parse.urlencode(query),""))
+            flow.metadata["reddit_mobile_mainfeed"] = True
+            token = await self.get_token_async()
+            if token:
+                flow.request.headers["Authorization"] = f"Bearer {token}"
+            else:
+                flow.request.headers.pop("Authorization",None)
+            for header in BROWSER_NAVIGATION_HEADERS:
+                flow.request.headers.pop(header,None)
+            # A cached 304 leaves the old app with no listing to decode.
+            for header in ("If-None-Match","If-Modified-Since","Range"):
+                flow.request.headers.pop(header,None)
+            flow.request.headers["User-Agent"] = MODERN_USER_AGENT
+            flow.request.headers["Accept"] = "application/json"
+            flow.request.headers["Accept-Encoding"] = "identity"
+            print(f"[INFO] forwarding Reddit mobile mainfeed to {path} (sort={sort})")
+            return False
+
+        #Handle config and handshake separately from content endpoints.
         if host in (REDDIT_HOSTS | {"old.reddit.com"}) and (
-            parts.path.startswith("/redditmobile/") or parts.path.startswith("/mobile/")
+            (parts.path.startswith("/redditmobile/") or parts.path.startswith("/mobile/"))
+            and parts.path.rstrip("/").endswith(("/config","/handshake"))
         ):
             print(f"[INFO] serving mocked Reddit mobile config/handshake for: {url}")
             flow.response = http.Response.make(
@@ -672,6 +730,23 @@ class RedditProxy:
         content_type = flow.response.headers.get("Content-Type","").lower()
 
         status = getattr(flow.response,"status_code",200)
+        if getattr(flow,"metadata",{}).get("reddit_mobile_mainfeed"):
+            count = None
+            try:
+                listing = json.loads(flow.response.text)
+                children = (listing.get("data") or {}).get("children")
+                if isinstance(children,list):
+                    count = len(children)
+                    # Send plain UTF-8 JSON with a length the legacy client can read.
+                    flow.response.headers.pop("Content-Encoding",None)
+                    flow.response.headers.pop("Transfer-Encoding",None)
+                    flow.response.content = json.dumps(
+                        listing,ensure_ascii=True,separators=(",",":")).encode("utf-8")
+                    flow.response.headers["Content-Type"] = "application/json; charset=utf-8"
+                    flow.response.headers["Cache-Control"] = "no-store"
+            except (ValueError,TypeError,AttributeError):
+                pass
+            print(f"[INFO] Reddit mobile mainfeed response: status={status}, posts={count}")
         if isinstance(status,int) and status in {401,403,429}:
             has_auth = "Authorization" in flow.request.headers
             print(
